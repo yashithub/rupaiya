@@ -378,9 +378,10 @@ resource "aws_sns_topic_policy" "alerts" {
 }
 
 resource "aws_sns_topic_subscription" "email" {
+  for_each  = toset(compact(concat(var.alert_email != "" ? [var.alert_email] : [], var.alert_emails)))
   topic_arn = aws_sns_topic.alerts.arn
   protocol  = "email"
-  endpoint  = var.alert_email
+  endpoint  = each.value
 }
 
 # ------------------------------------------------------------------------------

@@ -11,9 +11,15 @@ variable "instance_type" {
 }
 
 variable "alert_email" {
-  description = "Email address subscribed to the SNS topic for Rupaiya CloudWatch alerts."
+  description = "Optional single email address subscribed to the SNS topic for Rupaiya CloudWatch alerts."
   type        = string
-  default     = "oncall@example.com"
+  default     = ""
+}
+
+variable "alert_emails" {
+  description = "List of email addresses subscribed to the SNS topic for Rupaiya CloudWatch alerts."
+  type        = list(string)
+  default     = ["yashpradeep2005@gmail.com", "vaishnavii.154@gmail.com"]
 }
 
 variable "environment" {
