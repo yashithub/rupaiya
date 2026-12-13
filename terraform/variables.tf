@@ -19,7 +19,7 @@ variable "alert_email" {
 variable "alert_emails" {
   description = "List of email addresses subscribed to the SNS topic for Rupaiya CloudWatch alerts."
   type        = list(string)
-  default     = ["yashpradeep2005@gmail.com", "vaishnavii.154@gmail.com"]
+  default     = ["yashpradeep2005@gmail.com", "vaishnavii.15405@gmail.com"]
 }
 
 variable "environment" {
