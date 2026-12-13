@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rupaiya — Live SRE Observability Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1020; --card: #121a30; --alt: #18223e; --border: #27355d;
+      --text: #eef2ff; --muted: #94a3b8; --accent: #38bdf8;
+      --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; --refund: #a855f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top left, #172554, var(--bg) 55%);
+      color: var(--text); min-height: 100vh; padding: 24px 18px 40px; line-height: 1.45;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 18px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 16px 20px; background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    }
+    .brand h1 { font-size: 1.2rem; }
+    .brand p { font-size: 0.82rem; color: var(--muted); }
+    .nav-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+      border: 1px solid rgba(34,197,94,0.35); background: rgba(34,197,94,0.14); color: #86efac;
+    }
+    .pill.alarm { border-color: rgba(239,68,68,0.45); background: rgba(239,68,68,0.18); color: #fca5a5; }
+    .pill.warn { border-color: rgba(245,158,11,0.45); background: rgba(245,158,11,0.16); color: #fcd34d; }
+    .link-btn {
+      padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; text-decoration: none;
+      background: rgba(56,189,248,0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.4);
+    }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+    }
+    .kpi span { display: block; font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi strong { font-size: 1.45rem; display: block; margin-top: 4px; }
+    .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; }
+    .card h2 { font-size: 1rem; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .alarms { display: grid; gap: 10px; }
+    .alarm-row {
+      display: flex; justify-content: space-between; align-items: center; padding: 10px 12px;
+      border-radius: 10px; background: var(--alt); border: 1px solid var(--border); font-size: 0.86rem;
+    }
+    .chaos-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    .chaos-row label {
+      display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px;
+      background: var(--alt); border: 1px solid var(--border); font-size: 0.82rem; cursor: pointer;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; }
+    .badge-SUCCESS { background: rgba(34,197,94,0.18); color: #86efac; }
+    .badge-FAILED_504 { background: rgba(239,68,68,0.18); color: #fca5a5; }
+    .badge-FAILED_PENDING_REFUND { background: rgba(245,158,11,0.2); color: #fcd34d; }
+    .badge-REFUNDED { background: rgba(168,85,247,0.2); color: #d8b4fe; }
+    pre {
+      background: #070b16; border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+      font-size: 0.76rem; color: #cbd5e1; max-height: 290px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+    }
+    .muted { color: var(--muted); font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>Rupaiya Live SRE Observability Dashboard</h1>
+        <p>Synced in real time with the Checkout Tab · Mirrors CloudWatch Metric Filters &amp; Composite Alarm</p>
+      </div>
+      <div class="nav-row">
+        <span id="compositeBadge" class="pill">Composite Alarm: OK</span>
+        <span id="workerBadge" class="pill">Auto-Refund Worker: Active</span>
+        <a href="/" target="_blank" rel="noopener" class="link-btn">Open Checkout Tab ↗</a>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi"><span>Total Txns</span><strong id="kTotal">0</strong></div>
+      <div class="kpi"><span>Successful</span><strong id="kSuccess">0</strong></div>
+      <div class="kpi"><span>HTTP 5xx (504)</span><strong id="k5xx">0</strong></div>
+      <div class="kpi"><span>Slow (&gt;2000ms)</span><strong id="kSlow">0</strong></div>
+      <div class="kpi"><span>Stuck Debits (m1)</span><strong id="kStuck">0</strong></div>
+      <div class="kpi"><span>Auto-Refunded (m2)</span><strong id="kRefund">0</strong></div>
+      <div class="kpi"><span>Unreconciled (m1-m2)</span><strong id="kGap">0</strong></div>
+      <div class="kpi"><span>Avg Latency</span><strong id="kLat">0 ms</strong></div>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2><span>Alarm State &amp; Synced Chaos Controls</span><span class="muted">1.5s sync + BroadcastChannel</span></h2>
+        <div class="alarms">
+          <div class="alarm-row"><span>Rupaiya-Alarm-High-5xx (Http5xxCount ≥ 5)</span><span id="a5xx" class="pill">OK</span></div>
+          <div class="alarm-row"><span>Rupaiya-Alarm-High-Latency (SlowTxnCount ≥ 5)</span><span id="aSlow" class="pill">OK</span></div>
+          <div class="alarm-row"><span>Rupaiya-Alarm-Unreconciled-Debits (m1 - m2 &gt; 0)</span><span id="aGap" class="pill">OK</span></div>
+        </div>
+        <div class="chaos-row">
+          <label><input id="dLag" type="checkbox" /> Bank Lag (504)</label>
+          <label><input id="dStuck" type="checkbox" /> Stuck Debit</label>
+          <label><input id="dPause" type="checkbox" /> Pause Auto-Refund</label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2><span>Structured PII-Masked JSON Logs</span><span id="logPath" class="muted"></span></h2>
+        <pre id="logFeed">Waiting for payment or reconciliation events...</pre>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2><span>Live Transaction &amp; Auto-Reconciliation Stream</span><span class="muted">Last 50 transactions</span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>TXN_ID</th><th>Masked UPI</th><th>Bank</th><th>Amount (₹)</th><th>Status</th><th>Latency</th></tr>
+          </thead>
+          <tbody id="txnBody"><tr><td colspan="6" class="muted">No transactions yet.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const syncChannel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("rupaiya-sync") : null;
+    if (syncChannel) syncChannel.onmessage = () => refreshAll();
+
+    const dLag = document.getElementById("dLag");
+    const dStuck = document.getElementById("dStuck");
+    const dPause = document.getElementById("dPause");
+
+    function setAlarmPill(el, active, okText = "OK", alarmText = "ALARM") {
+      el.textContent = active ? alarmText : okText;
+      el.classList.toggle("alarm", active);
+    }
+
+    async function updateChaos() {
+      await fetch("/api/chaos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          simulate_bank_lag: dLag.checked,
+          simulate_stuck_debit: dStuck.checked,
+          pause_refund_worker: dPause.checked,
+        }),
+      });
+      if (syncChannel) syncChannel.postMessage({ type: "refresh", ts: Date.now() });
+      await refreshAll();
+    }
+
+    [dLag, dStuck, dPause].forEach((el) => el.addEventListener("change", updateChaos));
+
+    async function refreshAll() {
+      try {
+        const [mRes, tRes, lRes] = await Promise.all([
+          fetch("/api/metrics"),
+          fetch("/api/transactions"),
+          fetch("/api/logs"),
+        ]);
+        const mData = await mRes.json();
+        const tData = await tRes.json();
+        const lData = await lRes.json();
+
+        const m = mData.metrics;
+        document.getElementById("kTotal").textContent = m.total;
+        document.getElementById("kSuccess").textContent = m.success;
+        document.getElementById("k5xx").textContent = m.http_5xx;
+        document.getElementById("kSlow").textContent = m.slow_txns;
+        document.getElementById("kStuck").textContent = m.stuck_debits;
+        document.getElementById("kRefund").textContent = m.auto_refunded;
+        document.getElementById("kGap").textContent = m.unreconciled_gap;
+        document.getElementById("kLat").textContent = `${m.avg_latency_ms} ms`;
+
+        setAlarmPill(document.getElementById("a5xx"), mData.alarms.high_5xx);
+        setAlarmPill(document.getElementById("aSlow"), mData.alarms.high_latency);
+        setAlarmPill(document.getElementById("aGap"), mData.alarms.unreconciled_debits);
+        setAlarmPill(
+          document.getElementById("compositeBadge"),
+          mData.alarms.composite,
+          "Composite Alarm: OK",
+          "Composite Alarm: ALARM"
+        );
+
+        const wb = document.getElementById("workerBadge");
+        wb.textContent = mData.chaos.pause_refund_worker ? "Auto-Refund Worker: Paused" : "Auto-Refund Worker: Active";
+        wb.classList.toggle("warn", mData.chaos.pause_refund_worker);
+
+        dLag.checked = mData.chaos.simulate_bank_lag;
+        dStuck.checked = mData.chaos.simulate_stuck_debit;
+        dPause.checked = mData.chaos.pause_refund_worker;
+
+        const tbody = document.getElementById("txnBody");
+        if (!tData.transactions.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="muted">No transactions yet.</td></tr>';
+        } else {
+          tbody.innerHTML = tData.transactions.map((t) => {
+            const lat = t.refund_latency_ms ? `${t.latency_ms} ms (refund: ${t.refund_latency_ms} ms)` : `${t.latency_ms} ms`;
+            return `<tr><td><code>${t.txn_id}</code></td><td><code>${t.upi_id}</code></td><td>${t.bank}</td><td>₹${Number(t.amount).toFixed(2)}</td><td><span class="badge badge-${t.status}">${t.status}</span></td><td>${lat}</td></tr>`;
+          }).join("");
+        }
+
+        document.getElementById("logPath").textContent = lData.log_path;
+        document.getElementById("logFeed").textContent = lData.logs.length
+          ? lData.logs.map((e) => JSON.stringify(e)).join("\n")
+          : "Waiting for payment or reconciliation events...";
+      } catch (err) {
+        console.error("Dashboard sync failed", err);
+      }
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 1500);
+  </script>
+</body>
+</html>

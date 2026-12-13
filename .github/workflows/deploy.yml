@@ -1,0 +1,134 @@
+name: Rupaiya CI/CD & Rollback Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Pipeline action to execute"
+        required: true
+        default: "rollback"
+        type: choice
+        options:
+          - deploy
+          - rollback
+
+jobs:
+  test:
+    name: Run Pytest Unit Tests
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r app/requirements.txt
+
+      - name: Execute unit tests
+        run: pytest app/tests/test_app.py -v
+
+  deploy:
+    name: Deploy to EC2 via AWS SSM
+    needs: test
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Package application archive
+        run: |
+          tar -czf rupaiya-app.tar.gz -C app app.py templates requirements.txt
+          echo "APP_B64=$(base64 -w 0 rupaiya-app.tar.gz)" >> "$GITHUB_ENV"
+
+      - name: Deploy new release and backup previous release via SSM
+        env:
+          EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
+        run: |
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Deploy Rupaiya release ${GITHUB_SHA}" \
+            --parameters "commands=[
+              'set -euo pipefail',
+              'rm -rf /opt/rupaiya_prev',
+              'if [ -d /opt/rupaiya ]; then cp -a /opt/rupaiya /opt/rupaiya_prev; fi',
+              'mkdir -p /opt/rupaiya',
+              'echo \"${APP_B64}\" | base64 -d | tar -xzf - -C /opt/rupaiya',
+              'pip3 install --no-cache-dir -r /opt/rupaiya/requirements.txt',
+              'systemctl restart rupaiya.service',
+              'sleep 2',
+              'curl -sf http://127.0.0.1/health'
+            ]" \
+            --query "Command.CommandId" \
+            --output text)
+
+          aws ssm wait command-executed \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID"
+
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --query "{Status:Status,Stdout:StandardOutputContent,Stderr:StandardErrorContent}"
+
+  rollback:
+    name: Instant Rollback via AWS SSM
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Swap /opt/rupaiya_prev back into /opt/rupaiya
+        env:
+          EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
+        run: |
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Instant rollback Rupaiya to /opt/rupaiya_prev" \
+            --parameters "commands=[
+              'set -euo pipefail',
+              'if [ ! -d /opt/rupaiya_prev ]; then echo \"No /opt/rupaiya_prev backup found\" >&2; exit 1; fi',
+              'rm -rf /opt/rupaiya_failed',
+              'mv /opt/rupaiya /opt/rupaiya_failed',
+              'mv /opt/rupaiya_prev /opt/rupaiya',
+              'systemctl restart rupaiya.service',
+              'sleep 2',
+              'curl -sf http://127.0.0.1/health'
+            ]" \
+            --query "Command.CommandId" \
+            --output text)
+
+          aws ssm wait command-executed \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID"
+
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --query "{Status:Status,Stdout:StandardOutputContent,Stderr:StandardErrorContent}"
