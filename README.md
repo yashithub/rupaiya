@@ -60,7 +60,7 @@ In UPI micro-payment systems, silent failures are far more damaging than server 
                                             v
                     +-----------------------------------------------+
                     | AWS SNS Topic (KMS Encrypted) -> Email Alert  |
-                    +-----------------------------------------------+
+                    +--------------------------------------------+
 
   CI/CD: GitHub Push -> Pytest -> AWS SSM send-command -> /opt/rupaiya (+ _prev backup)
 ```
