@@ -5,8 +5,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$RepoRoot = Split-Path -Parent $PSScriptRoot
-$TfDir = Join-Path $RepoRoot "terraform"
+$RepoRoot= Split-Path -Parent $PSScriptRoot
+$TfDir= Join-Path $RepoRoot "terraform"
 
 function Get-TerraformBin {
     $cmd = Get-Command terraform -ErrorAction SilentlyContinue
