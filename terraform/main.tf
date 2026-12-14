@@ -221,6 +221,30 @@ resource "aws_iam_role_policy_attachment" "ssm_core" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
+resource "aws_iam_role_policy" "ec2_sns_publish" {
+  name = "rupaiya-ec2-sns-publish-${var.environment}"
+  role = aws_iam_role.ec2_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "sns:Publish"
+        Resource = aws_sns_topic.alerts.arn
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "kms:Decrypt",
+          "kms:GenerateDataKey*"
+        ]
+        Resource = aws_kms_key.rupaiya.arn
+      }
+    ]
+  })
+}
+
 resource "aws_iam_instance_profile" "ec2_profile" {
   name = "rupaiya-ec2-profile-${var.environment}"
   role = aws_iam_role.ec2_role.name
@@ -280,6 +304,11 @@ cat <<'RUPAIYA_CW_EOF' > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-
 ${file("${path.module}/../config/amazon-cloudwatch-agent.json")}
 RUPAIYA_CW_EOF
 
+cat <<RUPAIYA_ENV_EOF > /etc/rupaiya.env
+RUPAIYA_SNS_TOPIC_ARN=${aws_sns_topic.alerts.arn}
+AWS_DEFAULT_REGION=${var.aws_region}
+RUPAIYA_ENV_EOF
+
 ${file("${path.module}/../scripts/user_data.sh")}
 EOF
   )
@@ -288,6 +317,7 @@ EOF
     aws_cloudwatch_log_group.rupaiya,
     aws_iam_role_policy_attachment.cw_agent,
     aws_iam_role_policy_attachment.ssm_core,
+    aws_iam_role_policy.ec2_sns_publish,
   ]
 
   tags = {

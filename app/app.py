@@ -83,11 +83,28 @@ def _parse_bool(value: Any, default: bool = False) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _default_sns_publisher(subject: str, message: str) -> bool:
+    """Publish an operational notification to AWS SNS when RUPAIYA_SNS_TOPIC_ARN is configured."""
+    topic_arn = os.environ.get("RUPAIYA_SNS_TOPIC_ARN", "").strip()
+    if not topic_arn:
+        return False
+    try:
+        import boto3  # type: ignore[import-untyped]
+
+        region = os.environ.get("AWS_DEFAULT_REGION", "ap-south-1")
+        client = boto3.client("sns", region_name=region)
+        client.publish(TopicArn=topic_arn, Subject=subject[:100], Message=message)
+        return True
+    except Exception:
+        return False
+
+
 def create_app(
     log_path: str | None = None,
     start_worker: bool = True,
     refund_delay_seconds: float = 5.0,
     worker_interval_seconds: float = 5.0,
+    sns_publisher: Any | None = None,
 ) -> Flask:
     """Application factory for the Rupaiya Flask service."""
     app = Flask(__name__, template_folder="templates")
@@ -113,6 +130,24 @@ def create_app(
         "refund_delay_seconds": refund_delay_seconds,
         "worker_running": False,
     }
+
+    def _notify_ops(subject: str, message: str) -> None:
+        if sns_publisher is not None:
+            sns_publisher(subject, message)
+            return
+
+        def _send() -> None:
+            sent = _default_sns_publisher(subject, message)
+            if os.environ.get("RUPAIYA_SNS_TOPIC_ARN"):
+                json_logger.write(
+                    {
+                        "event": "SNS_NOTIFY_SENT" if sent else "SNS_NOTIFY_FAILED",
+                        "status": 200 if sent else 500,
+                        "subject": subject,
+                    }
+                )
+
+        threading.Thread(target=_send, daemon=True, name="rupaiya-sns-notify").start()
 
     def reconcile_once(force_immediate: bool = False) -> int:
         """Scan transactions for unreconciled debits and issue automatic refunds."""
@@ -153,6 +188,19 @@ def create_app(
                     "refund_latency_ms": refund_latency_ms,
                     "latency_ms": refund_latency_ms,
                 }
+            )
+            _notify_ops(
+                f"[Rupaiya] Auto-Refund Confirmed: {txn['txn_id']}",
+                (
+                    f"Auto-refund completed successfully.\n"
+                    f"Transaction ID: {txn['txn_id']}\n"
+                    f"Masked UPI ID: {txn['masked_upi_id']}\n"
+                    f"Bank: {txn['bank']}\n"
+                    f"Amount Refunded: INR {txn['amount']:.2f}\n"
+                    f"Status: REFUNDED\n"
+                    f"Refund Latency: {refund_latency_ms} ms\n"
+                    f"Timestamp: {txn['refunded_at']}\n"
+                ),
             )
             refunded_count += 1
         return refunded_count
@@ -424,6 +472,18 @@ def create_app(
                     "merchant_received": False,
                     "latency_ms": latency_ms,
                 }
+            )
+            _notify_ops(
+                f"[Rupaiya] Payment Failed - Auto-Refund Initiated: {txn_id}",
+                (
+                    f"A stuck debit payment was detected and auto-refund has been initiated.\n"
+                    f"Transaction ID: {txn_id}\n"
+                    f"Masked UPI ID: {masked_upi}\n"
+                    f"Bank: {bank}\n"
+                    f"Amount: INR {amount:.2f}\n"
+                    f"Status: FAILED_PENDING_REFUND (bank_debited=True, merchant_received=False)\n"
+                    f"Timestamp: {created_at}\n"
+                ),
             )
             return (
                 jsonify(

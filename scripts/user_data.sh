@@ -21,8 +21,11 @@ chmod 644 "${LOG_DIR}/app.log"
 if [ -f "${APP_DIR}/requirements.txt" ]; then
   pip3 install --no-cache-dir -r "${APP_DIR}/requirements.txt"
 else
-  pip3 install --no-cache-dir Flask==3.1.0 gunicorn==23.0.0
+  pip3 install --no-cache-dir Flask==3.1.0 gunicorn==23.0.0 boto3==1.35.99
 fi
+
+rm -rf /opt/rupaiya_prev
+cp -a "${APP_DIR}" /opt/rupaiya_prev
 
 GUNICORN_BIN="$(command -v gunicorn || echo /usr/local/bin/gunicorn)"
 
@@ -36,6 +39,7 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=${APP_DIR}
+EnvironmentFile=-/etc/rupaiya.env
 Environment=RUPAIYA_LOG_PATH=${LOG_DIR}/app.log
 Environment=PYTHONUNBUFFERED=1
 ExecStart=${GUNICORN_BIN} --workers 1 --threads 4 --bind 0.0.0.0:80 --access-logfile - --error-logfile - app:app

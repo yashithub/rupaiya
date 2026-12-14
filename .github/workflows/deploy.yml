@@ -52,7 +52,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-south-1' }}
 
       - name: Package application archive
         run: |
@@ -63,6 +63,17 @@ jobs:
         env:
           EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
         run: |
+          if [ -z "$EC2_INSTANCE_ID" ]; then
+            EC2_INSTANCE_ID=$(aws ec2 describe-instances \
+              --filters "Name=tag:Project,Values=Rupaiya" "Name=instance-state-name,Values=running" \
+              --query "Reservations[0].Instances[0].InstanceId" \
+              --output text)
+          fi
+          if [ -z "$EC2_INSTANCE_ID" ] || [ "$EC2_INSTANCE_ID" = "None" ]; then
+            echo "No running Rupaiya EC2 instance found." >&2
+            exit 1
+          fi
+
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$EC2_INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
@@ -101,24 +112,34 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-south-1' }}
 
-      - name: Swap /opt/rupaiya_prev back into /opt/rupaiya
+      - name: Restore /opt/rupaiya_prev and clear stress/chaos state
         env:
           EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
         run: |
+          if [ -z "$EC2_INSTANCE_ID" ]; then
+            EC2_INSTANCE_ID=$(aws ec2 describe-instances \
+              --filters "Name=tag:Project,Values=Rupaiya" "Name=instance-state-name,Values=running" \
+              --query "Reservations[0].Instances[0].InstanceId" \
+              --output text)
+          fi
+          if [ -z "$EC2_INSTANCE_ID" ] || [ "$EC2_INSTANCE_ID" = "None" ]; then
+            echo "No running Rupaiya EC2 instance found." >&2
+            exit 1
+          fi
+
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$EC2_INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
             --comment "Instant rollback Rupaiya to /opt/rupaiya_prev" \
             --parameters "commands=[
               'set -euo pipefail',
-              'if [ ! -d /opt/rupaiya_prev ]; then echo \"No /opt/rupaiya_prev backup found\" >&2; exit 1; fi',
-              'rm -rf /opt/rupaiya_failed',
-              'mv /opt/rupaiya /opt/rupaiya_failed',
-              'mv /opt/rupaiya_prev /opt/rupaiya',
+              'pkill -f stress-ng || true',
+              'if [ -d /opt/rupaiya_prev ]; then rm -rf /opt/rupaiya_failed && mv /opt/rupaiya /opt/rupaiya_failed && cp -a /opt/rupaiya_prev /opt/rupaiya; else echo \"/opt/rupaiya_prev missing; keeping current /opt/rupaiya\"; fi',
               'systemctl restart rupaiya.service',
               'sleep 2',
+              'curl -sf -X POST http://127.0.0.1/api/chaos -H \"Content-Type: application/json\" -d \"{\\\"simulate_bank_lag\\\":false,\\\"simulate_stuck_debit\\\":false,\\\"pause_refund_worker\\\":false}\"',
               'curl -sf http://127.0.0.1/health'
             ]" \
             --query "Command.CommandId" \

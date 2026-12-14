@@ -142,3 +142,39 @@ def test_dashboard_and_observability_apis(client) -> None:
     assert len(logs_data["logs"]) >= 1
     assert logs_data["logs"][0]["upi_id"] == "sr******@okaxis"
 
+
+def test_stuck_debit_sends_sns_failure_and_refund_confirmation_emails(tmp_path: Path) -> None:
+    sent_notifications: list[tuple[str, str]] = []
+    flask_app = create_app(
+        log_path=str(tmp_path / "sns.log"),
+        start_worker=False,
+        refund_delay_seconds=0.0,
+        sns_publisher=lambda subject, body: sent_notifications.append((subject, body)),
+    )
+    flask_app.config["TESTING"] = True
+    with flask_app.test_client() as test_client:
+        resp = test_client.post(
+            "/pay",
+            json={
+                "upi_id": "vaishnavi.test@okaxis",
+                "bank": "HDFC",
+                "amount": 500,
+                "simulate_stuck_debit": True,
+            },
+        )
+        assert resp.status_code == 202
+        assert len(sent_notifications) == 1
+        fail_subject, fail_body = sent_notifications[0]
+        assert "Auto-Refund Initiated" in fail_subject
+        assert "va************@okaxis" in fail_body
+        assert "vaishnavi.test@okaxis" not in fail_body
+
+        reconcile = flask_app.extensions["rupaiya_reconcile"]
+        assert reconcile(force_immediate=False) == 1
+        assert len(sent_notifications) == 2
+        ok_subject, ok_body = sent_notifications[1]
+        assert "Auto-Refund Confirmed" in ok_subject
+        assert "va************@okaxis" in ok_body
+        assert "REFUNDED" in ok_body
+
+
