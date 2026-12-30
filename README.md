@@ -1,4 +1,4 @@
-# Rupaiya — UPI & Micro-Payment Gateway Observability & Auto-Reconciliation Platform
+# Rupaiya - UPI & Micro-Payment Gateway Observability & Auto-Reconciliation Platform
 
 **Rupaiya** is a production-grade fintech DevOps platform built with **Python Flask**, **Terraform**, **AWS CloudWatch**, **SNS**, **IAM**, and **GitHub Actions**.
 
